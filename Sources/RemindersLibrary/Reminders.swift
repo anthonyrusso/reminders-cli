@@ -103,45 +103,51 @@ public final class Reminders {
     func showAllReminders(dueOn dueDate: DateComponents?, includeOverdue: Bool,
         displayOptions: DisplayOptions, outputFormat: OutputFormat
     ) {
-        let semaphore = DispatchSemaphore(value: 0)
         let calendar = Calendar.current
+        var matchingReminders = [(EKReminder, Int, String)]()
 
-        self.reminders(on: self.getCalendars(), displayOptions: displayOptions) { reminders in
-            var matchingReminders = [(EKReminder, Int, String)]()
-            for (i, reminder) in reminders.enumerated() {
-                let listName = reminder.calendar.title
-                guard let dueDate = dueDate?.date else {
-                    matchingReminders.append((reminder, i, listName))
-                    continue
+        // Fetch each list on its own, the same way `show` does, so the printed
+        // index is the one `complete`, `edit` and `delete` resolve on that list.
+        // Enumerating a single fetch across every list would produce an index
+        // into the combined result, which addresses a different reminder.
+        for list in self.getCalendars() {
+            let semaphore = DispatchSemaphore(value: 0)
+            self.reminders(on: [list], displayOptions: displayOptions) { reminders in
+                for (i, reminder) in reminders.enumerated() {
+                    let listName = reminder.calendar.title
+                    guard let dueDate = dueDate?.date else {
+                        matchingReminders.append((reminder, i, listName))
+                        continue
+                    }
+
+                    guard let reminderDueDate = reminder.dueDateComponents?.date else {
+                        continue
+                    }
+
+                    let sameDay = calendar.compare(
+                        reminderDueDate, to: dueDate, toGranularity: .day) == .orderedSame
+                    let earlierDay = calendar.compare(
+                        reminderDueDate, to: dueDate, toGranularity: .day) == .orderedAscending
+
+                    if sameDay || (includeOverdue && earlierDay) {
+                        matchingReminders.append((reminder, i, listName))
+                    }
                 }
 
-                guard let reminderDueDate = reminder.dueDateComponents?.date else {
-                    continue
-                }
-
-                let sameDay = calendar.compare(
-                    reminderDueDate, to: dueDate, toGranularity: .day) == .orderedSame
-                let earlierDay = calendar.compare(
-                    reminderDueDate, to: dueDate, toGranularity: .day) == .orderedAscending
-
-                if sameDay || (includeOverdue && earlierDay) {
-                    matchingReminders.append((reminder, i, listName))
-                }
+                semaphore.signal()
             }
 
-            switch outputFormat {
-            case .json:
-                print(encodeToJson(data: matchingReminders.map { $0.0 }))
-            case .plain:
-                for (reminder, i, listName) in matchingReminders {
-                    print(format(reminder, at: i, listName: listName))
-                }
-            }
-
-            semaphore.signal()
+            semaphore.wait()
         }
 
-        semaphore.wait()
+        switch outputFormat {
+        case .json:
+            print(encodeToJson(data: matchingReminders.map { $0.0 }))
+        case .plain:
+            for (reminder, i, listName) in matchingReminders {
+                print(format(reminder, at: i, listName: listName))
+            }
+        }
     }
 
     func showListItems(withName name: String, dueOn dueDate: DateComponents?, includeOverdue: Bool,
